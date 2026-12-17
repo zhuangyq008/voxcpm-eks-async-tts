@@ -1,6 +1,9 @@
-# Two weighted pools sharing one label: Karpenter tries g6.2xlarge first (weight 60) and falls back to
-# g6.xlarge (weight 50) when 2xlarge capacity is unavailable (ICE). Only pods selecting
-# make-your-voice/pool=tts can land here; existing qwen-vl pools are untouched.
+# Four weighted pools sharing one label. On-Demand first: g6.2xlarge (weight 60) -> g6.xlarge (50) ->
+# g6.4xlarge (40, ~1.6x the 2xlarge price). Last resort (weight 30): Spot across all three sizes, kept in
+# its own pool because Karpenter prefers Spot whenever a single pool allows both capacity types.
+# Interrupted Spot workers get SIGTERM via the Karpenter interruption queue and the SQS message is
+# redelivered. All sizes carry a single L4 GPU. Only pods selecting make-your-voice/pool=tts can land here;
+# existing qwen-vl pools are untouched.
 apiVersion: karpenter.sh/v1
 kind: NodePool
 metadata:
@@ -51,6 +54,60 @@ spec:
       requirements:
         - { key: node.kubernetes.io/instance-type, operator: In, values: ["g6.xlarge"] }
         - { key: karpenter.sh/capacity-type, operator: In, values: ["on-demand"] }
+        - { key: topology.k8s.aws/zone-id, operator: In, values: ["apse5-az1", "apse5-az2"] }
+      taints:
+        - { key: nvidia.com/gpu, value: "true", effect: NoSchedule }
+---
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: mkv-tts-g6-4x
+spec:
+  weight: 40
+  limits:
+    nvidia.com/gpu: "1"
+  disruption:
+    consolidationPolicy: WhenEmpty
+    consolidateAfter: 2m
+    budgets:
+      - nodes: "100%"
+  template:
+    metadata:
+      labels:
+        make-your-voice/pool: tts
+    spec:
+      nodeClassRef: { group: karpenter.k8s.aws, kind: EC2NodeClass, name: mkv-gpu }
+      expireAfter: 24h
+      requirements:
+        - { key: node.kubernetes.io/instance-type, operator: In, values: ["g6.4xlarge"] }
+        - { key: karpenter.sh/capacity-type, operator: In, values: ["on-demand"] }
+        - { key: topology.k8s.aws/zone-id, operator: In, values: ["apse5-az1", "apse5-az2"] }
+      taints:
+        - { key: nvidia.com/gpu, value: "true", effect: NoSchedule }
+---
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: mkv-tts-g6-spot
+spec:
+  weight: 30
+  limits:
+    nvidia.com/gpu: "1"
+  disruption:
+    consolidationPolicy: WhenEmpty
+    consolidateAfter: 2m
+    budgets:
+      - nodes: "100%"
+  template:
+    metadata:
+      labels:
+        make-your-voice/pool: tts
+    spec:
+      nodeClassRef: { group: karpenter.k8s.aws, kind: EC2NodeClass, name: mkv-gpu }
+      expireAfter: 24h
+      requirements:
+        - { key: node.kubernetes.io/instance-type, operator: In, values: ["g6.xlarge", "g6.2xlarge", "g6.4xlarge"] }
+        - { key: karpenter.sh/capacity-type, operator: In, values: ["spot"] }
         - { key: topology.k8s.aws/zone-id, operator: In, values: ["apse5-az1", "apse5-az2"] }
       taints:
         - { key: nvidia.com/gpu, value: "true", effect: NoSchedule }
