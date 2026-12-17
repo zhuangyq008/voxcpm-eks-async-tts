@@ -14,7 +14,7 @@ flowchart LR
   Submit --> SQS[["SQS mkv-jobs"]]
   SQS -. queue depth .-> KEDA["KEDA ScaledJob<br/>(Pod Identity)"]
   KEDA --> Job["Job tts-worker"]
-  Job -. pending pod .-> KP["Karpenter<br/>g6.2xlarge ▶ g6.xlarge"]
+  Job -. pending pod .-> KP["Karpenter<br/>g6.2xlarge ▶ g6.xlarge ▶ g6.4xlarge<br/>▶ Spot g6.*"]
   Job -->|s5cmd| S3M[("S3 models/<br/>→ 本地 NVMe")]
   Job --> S3O[("S3 outputs/")]
   Job --> DDB
@@ -26,7 +26,7 @@ flowchart LR
 | 关注点 | 设计 |
 |---|---|
 | 冷启动 | 镜像 SOCI parallel-pull；权重放同区域 S3，s5cmd 并行 ranged GET 到实例 NVMe（RAID0），~5 GB 约 20 s；`torch.compile` 产物缓存到 S3 |
-| GPU 选型 | NodePool 权重：g6.2xlarge(60) 优先，ICE 时回退 g6.xlarge(50)；On-Demand；空闲 2 min 回收 |
+| GPU 选型 | NodePool 权重：g6.2xlarge(60) 优先，ICE 时依次回退 g6.xlarge(50)、g6.4xlarge(40)，均为 On-Demand；最后回退 Spot(30, g6.x/2x/4xlarge，中断时 SIGTERM + SQS 重投)；空闲 2 min 回收 |
 | 可靠性 | 条件写状态机（PENDING→RUNNING→DONE/FAILED）、SQS visibility heartbeat、最多 3 次投递后进 DLQ、SIGTERM 优雅退出 |
 | 安全 | API IAM 鉴权；下载链接为每任务 256-bit token（仅存 sha256，3 天有效，路由级限流）；EKS Pod Identity + session tag 条件；PSA restricted、只读根文件系统、非 root；镜像 digest 固定、依赖 hash 锁定；cdk-nag AwsSolutions 零违规 |
 
@@ -42,7 +42,7 @@ flowchart LR
 | 声音注册（ASR 10.4 s + 预览推理 9.5 s） | ~20 s |
 | **热请求**：17.4 s 音频 | 端到端 18.1 s（RTF ≈ 1.0） |
 
-> 区域 GPU 容量紧张时会遇到 `InsufficientInstanceCapacity`，Karpenter 会自动回退 g6.xlarge 并在 ICE 缓存过期后重试，任务不会丢失（消息留在队列中）。
+> 区域 GPU 容量紧张时会遇到 `InsufficientInstanceCapacity`，Karpenter 会依次回退 g6.xlarge、g6.4xlarge、Spot 并在 ICE 缓存过期后重试，任务不会丢失（消息留在队列中）。
 
 ## 前置条件
 
