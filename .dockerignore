@@ -1,0 +1,6 @@
+*
+!worker/requirements.lock
+!src/mkv_common/**
+!src/mkv_worker/**
+**/__pycache__
+**/*.pyc

@@ -1,0 +1,26 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tts-worker-env
+  namespace: make-your-voice
+data:
+  AWS_REGION: ap-southeast-5
+  QUEUE_URL: ${QUEUE_URL}
+  DLQ_URL: ${DLQ_URL}
+  TABLE_NAME: ${TABLE_NAME}
+  BUCKET_NAME: ${BUCKET_NAME}
+  TOPIC_ARN: ${TOPIC_ARN}
+  API_BASE_URL: ${API_URL}
+  MODEL_PREFIX: models/voxcpm2/${VOXCPM_REVISION}
+  ASR_PREFIX: models/sensevoice/${SENSEVOICE_REVISION}
+  MODEL_ROOT: /models
+  IDLE_TIMEOUT_S: "600"
+  FIRST_MESSAGE_WAIT_S: "60"
+  MAX_ATTEMPTS: "3"
+  MAX_LIFETIME_S: "6600"             # < activeDeadlineSeconds 7200, leaves time to drain
+  OPTIMIZE: "${OPTIMIZE}"
+  COMPILE_CACHE_KEY: compile-cache/l4/${IMAGE_TAG}.tar.gz
+  TORCHINDUCTOR_CACHE_DIR: /models/inductor-cache
+  TRITON_CACHE_DIR: /models/inductor-cache/triton
+  NUMBA_CACHE_DIR: /tmp/numba
+  MPLCONFIGDIR: /tmp/matplotlib

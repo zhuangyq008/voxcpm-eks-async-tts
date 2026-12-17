@@ -1,0 +1,39 @@
+# Dedicated node class (copied network/role/AMI from the cluster's `gpu` class) so this project is isolated
+# from qwen-vl changes and nodes carry project cost-allocation tags.
+apiVersion: karpenter.k8s.aws/v1
+kind: EC2NodeClass
+metadata:
+  name: mkv-gpu
+spec:
+  amiSelectorTerms:
+    - alias: ${AMI_ALIAS}
+  role: ${NODE_ROLE}
+  subnetSelectorTerms:
+${SUBNET_TERMS}
+  securityGroupSelectorTerms:
+${SG_TERMS}
+  instanceStorePolicy: RAID0          # ephemeral storage + containerd on local NVMe (fast weight staging)
+  metadataOptions:
+    httpEndpoint: enabled
+    httpProtocolIPv6: disabled
+    httpPutResponseHopLimit: 1        # pods cannot reach IMDS; they use EKS Pod Identity
+    httpTokens: required
+  blockDeviceMappings:
+    - deviceName: /dev/xvda
+      ebs: { volumeSize: 4Gi, volumeType: gp3, encrypted: true }
+    - deviceName: /dev/xvdb
+      ebs: { volumeSize: 30Gi, volumeType: gp3, encrypted: true }
+  tags:
+    project: make-your-voice
+  userData: |
+    [settings.container-runtime]
+    snapshotter = "soci"
+
+    [settings.container-runtime-plugins.soci-snapshotter]
+    pull-mode = "parallel-pull-unpack"
+
+    [settings.container-runtime-plugins.soci-snapshotter.parallel-pull-unpack]
+    max-concurrent-downloads-per-image = 20
+    concurrent-download-chunk-size = "16mb"
+    max-concurrent-unpacks-per-image = 4
+    discard-unpacked-layers = true

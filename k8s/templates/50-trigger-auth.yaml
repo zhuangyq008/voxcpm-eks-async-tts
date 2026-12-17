@@ -1,0 +1,9 @@
+# KEDA reads queue depth with the keda-operator's own EKS Pod Identity (sqs:GetQueueAttributes on mkv-jobs only).
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: keda-aws-sqs
+  namespace: make-your-voice
+spec:
+  podIdentity:
+    provider: aws

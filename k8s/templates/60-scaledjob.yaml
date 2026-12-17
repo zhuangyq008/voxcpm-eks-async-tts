@@ -1,0 +1,75 @@
+apiVersion: keda.sh/v1alpha1
+kind: ScaledJob
+metadata:
+  name: tts-worker
+  namespace: make-your-voice
+spec:
+  pollingInterval: 10
+  maxReplicaCount: 1                 # single GPU worker; it drains the queue sequentially
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  rollout:
+    strategy: gradual                # spec updates never kill a running job
+  scalingStrategy:
+    strategy: default                # desired = visible messages - running jobs
+  triggers:
+    - type: aws-sqs-queue
+      authenticationRef:
+        name: keda-aws-sqs
+      metadata:
+        queueURL: ${QUEUE_URL}
+        queueLength: "1"
+        awsRegion: ap-southeast-5
+        scaleOnInFlight: "false"     # in-flight jobs are already served by the running worker; counting them would launch a 2nd GPU
+  jobTargetRef:
+    backoffLimit: 0                  # retries are driven by SQS receive count -> DLQ, not by Job restarts
+    activeDeadlineSeconds: 7200
+    ttlSecondsAfterFinished: 3600
+    template:
+      metadata:
+        labels:
+          app.kubernetes.io/name: tts-worker
+          app.kubernetes.io/part-of: make-your-voice
+      spec:
+        serviceAccountName: tts-worker
+        automountServiceAccountToken: false   # Pod Identity does not need the k8s API token
+        restartPolicy: Never
+        terminationGracePeriodSeconds: 120
+        nodeSelector:
+          make-your-voice/pool: tts
+        tolerations:
+          - { key: nvidia.com/gpu, operator: Exists, effect: NoSchedule }
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 10001
+          runAsGroup: 10001
+          fsGroup: 10001
+          seccompProfile: { type: RuntimeDefault }
+        containers:
+          - name: worker
+            image: ${IMAGE_URI}          # pinned by digest (repo@sha256:...)
+            imagePullPolicy: IfNotPresent
+            envFrom:
+              - configMapRef: { name: tts-worker-env }
+            env:
+              - name: NODE_NAME
+                valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
+            resources:
+              # Sized to fit g6.xlarge (4 vCPU / 16 GiB) so the fallback pool can always schedule it.
+              requests: { cpu: 2500m, memory: 10Gi, ephemeral-storage: 40Gi, nvidia.com/gpu: "1" }
+              limits: { memory: 13Gi, ephemeral-storage: 60Gi, nvidia.com/gpu: "1" }
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: { drop: ["ALL"] }
+            volumeMounts:
+              - { name: models, mountPath: /models }
+              - { name: tmp, mountPath: /tmp }
+              - { name: shm, mountPath: /dev/shm }
+        volumes:
+          - name: models               # NVMe-backed (instanceStorePolicy RAID0): weights, work files, compile cache
+            emptyDir: { sizeLimit: 50Gi }
+          - name: tmp
+            emptyDir: { sizeLimit: 8Gi }
+          - name: shm
+            emptyDir: { medium: Memory, sizeLimit: 2Gi }

@@ -1,0 +1,8 @@
+# GPU worker runtime (x86_64, CUDA 12.8 wheels). Compile with: ../scripts/lock_worker_deps.sh
+torch==2.11.0+cu128
+torchaudio==2.11.0+cu128
+voxcpm==2.0.3
+funasr==1.4.29
+boto3>=1.40
+soundfile>=0.13
+numpy>=2,<3
